@@ -1,0 +1,844 @@
+- id: evim_tuya_yerel_bekcisi
+  alias: EVIM Tuya Yerel Bekçisi v7
+  description: v7 2026-12-15. Her dakika bakar; kopan tuya_local girişini kopmadan
+    10 dk sonra yeniden yükler, olmazsa 30. dk'da, 60. dk'da, sonra saatte bir (cihaz
+    zorlanmasın). Aynı anda IP Bekçisi taraması başlar (cihazın IP'si değiştiyse kaydı
+    düzeltir). HA açılalı 10 dk olmadan çalışmaz.
+  triggers:
+  - trigger: time_pattern
+    minutes: /1
+  conditions: []
+  actions:
+  - condition: template
+    value_template: '{{ states.sensor.uptime is none or (now() - (states(''sensor.uptime'')
+      | as_datetime(now()))).total_seconds() > 600 }}'
+  - variables:
+      kopuk: "{%- set ns = namespace(all=[], age=[], up=[], skip=[]) -%}\n{%- for
+        s in states -%}{%- set e = config_entry_id(s.entity_id) -%}\n{%- if e and
+        e not in ns.skip -%}\n  {%- if e not in ns.all -%}\n    {%- if config_entry_attr(e,'domain')
+        == 'tuya_local' and not config_entry_attr(e,'disabled_by') -%}\n      {%-
+        set ns.all = ns.all + [e] -%}{%- set ns.age = ns.age + [(now() - s.last_changed).total_seconds()]
+        -%}\n    {%- else -%}{%- set ns.skip = ns.skip + [e] -%}{%- endif -%}\n  {%-
+        endif -%}\n  {%- if e in ns.all and s.state not in ['unavailable','unknown']
+        and e not in ns.up -%}{%- set ns.up = ns.up + [e] -%}{%- endif -%}\n  {%-
+        if e in ns.all and s.state in ['unavailable','unknown'] -%}{%- set i = ns.all.index(e)
+        -%}{%- set a0 = (now() - s.last_changed).total_seconds() -%}{%- if a0 < ns.age[i]
+        -%}{%- set ns.age = ns.age[:i] + [a0] + ns.age[i+1:] -%}{%- endif -%}{%- endif
+        -%}\n{%- endif -%}{%- endfor -%}{%- set out = namespace(l=[]) -%}\n{%- for
+        e in ns.all -%}{%- set st = config_entry_attr(e,'state')|string|lower -%}{%-
+        set a = ns.age[loop.index0] -%}\n{#- 2026-12-15 Ev sahibi: 10. dk, 30. dk, 60.
+        dk, sonra saatte bir (cihaz zorlanmasin) -#}\n{%- set hit = ([600,1800] |
+        select('>', a - 60) | select('<=', a) | list | count > 0) or (a >= 3600 and
+        (a // 3600) > ((a - 60) // 3600)) -%}\n{%- if e not in ns.up and 'progress'
+        not in st and 'failed_unload' not in st and 'migration_error' not in st and
+        hit -%}\n{%- set out.l = out.l + [e] -%}{%- endif -%}{%- endfor -%}{{ out.l
+        }}"
+  - condition: template
+    value_template: '{{ kopuk | count > 0 }}'
+  - action: script.turn_on
+    target:
+      entity_id: script.evim_tuya_ip_tara
+  - repeat:
+      for_each: '{{ kopuk }}'
+      sequence:
+      - action: script.turn_on
+        target:
+          entity_id: script.evim_tuya_reload
+        data:
+          variables:
+            entry_id: '{{ repeat.item }}'
+            gecikme: '{{ (repeat.index - 1) * 3 }}'
+  mode: single
+  max_exceeded: silent
+  trace:
+    stored_traces: 20
+- id: evim_su_deposu_dalgic
+  alias: Su deposu dolum pompası
+  description: 'Depo %acma altina inince dalgici acar, %kapatma''da kapatir. Esikler
+    ESP sayfasindan (192.168.1.21). Kaynak: araclar/otomasyonlar/su_deposu.py'
+  triggers:
+  - id: dusuk
+    trigger: numeric_state
+    entity_id: sensor.su_deposu_doluluk
+    below: number.su_deposu_pompa_acma_seviyesi
+    for:
+      seconds: 30
+  - id: dolu
+    trigger: template
+    value_template: "{{ states('sensor.su_deposu_doluluk') | float(-1)\n   >= states('number.su_deposu_pompa_kapatma_seviyesi')
+      | float(90) }}"
+  - id: role
+    trigger: state
+    entity_id: switch.1_sol_dalgic_ac_kapa_switch_1
+    to: 'on'
+  - id: kontrol
+    trigger: state
+    entity_id:
+    - number.su_deposu_pompa_acma_seviyesi
+    - number.su_deposu_pompa_kapatma_seviyesi
+    - number.su_deposu_pompa_azami_suresi
+    - switch.su_deposu_otomatik_kontrol
+  - id: kontrol
+    trigger: time_pattern
+    minutes: /1
+  - id: kontrol
+    trigger: homeassistant
+    event: start
+  actions:
+  - variables:
+      role_acik: '{{ is_state(''switch.1_sol_dalgic_ac_kapa_switch_1'', ''on'') }}'
+      doluluk: '{{ states(''sensor.su_deposu_doluluk'') }}'
+      olcum_yok: "{{ doluluk in ['unknown', 'unavailable']\n   or not is_state('binary_sensor.su_deposu_sensor_arizasi',
+        'off') }}"
+      dolu_mu: '{{ doluluk | float(-1) >= states(''number.su_deposu_pompa_kapatma_seviyesi'')
+        | float(90) }}'
+      sure_doldu: "{{ role_acik and (now() - states['switch.1_sol_dalgic_ac_kapa_switch_1'].last_changed).total_seconds()\n
+        \  > states('number.su_deposu_pompa_azami_suresi') | float(120) * 60 }}"
+      otomatik: '{{ is_state(''switch.su_deposu_otomatik_kontrol'', ''on'') }}'
+      dusuk_mu: "{{ doluluk | float(101) < states('number.su_deposu_pompa_acma_seviyesi')
+        | float(10)\n   and doluluk | float(101) < states('number.su_deposu_pompa_kapatma_seviyesi')
+        | float(90) }}"
+  - choose:
+    - conditions:
+      - '{{ otomatik and role_acik and olcum_yok }}'
+      - condition: or
+        conditions:
+        - condition: state
+          entity_id: sensor.su_deposu_doluluk
+          state:
+          - unknown
+          - unavailable
+          for:
+            minutes: 2
+        - condition: state
+          entity_id: binary_sensor.su_deposu_sensor_arizasi
+          state:
+          - 'on'
+          - unavailable
+          - unknown
+          for:
+            minutes: 2
+      sequence:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.1_sol_dalgic_ac_kapa_switch_1
+      - action: notify.send_message
+        target:
+          entity_id: notify.iphone
+        data:
+          title: Su deposu
+          message: Seviye sensörü ölçemiyor ya da kart bağlantısı koptu; pompa durduruldu.
+    - conditions: '{{ otomatik and role_acik and dolu_mu }}'
+      sequence:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.1_sol_dalgic_ac_kapa_switch_1
+    - conditions: '{{ otomatik and sure_doldu }}'
+      sequence:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.1_sol_dalgic_ac_kapa_switch_1
+      - action: switch.turn_off
+        target:
+          entity_id: switch.su_deposu_otomatik_kontrol
+      - action: notify.send_message
+        target:
+          entity_id: notify.iphone
+        data:
+          title: Su deposu
+          message: Pompa {{ states('number.su_deposu_pompa_azami_suresi') | int(120)
+            }} dakikadır çalışıyor ama depo dolmadı; durduruldu ve otomatik kontrol
+            kapatıldı. Su kaynağını / boruyu kontrol edin, sonra su deposu sayfasından
+            otomatiği açın.
+    - conditions: '{{ otomatik and not role_acik and not olcum_yok and dusuk_mu }}'
+      sequence:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.1_sol_dalgic_ac_kapa_switch_1
+  mode: queued
+  max: 5
+- id: evim_su_deposu_bekcisi
+  alias: Su deposu bekçisi (yalnız bildirim)
+  description: 'Pompaya komut VERMEZ. Dolum otomasyonu açması/kapatması gerekirken
+    yapmazsa, röle kopukken ya da dolum otomasyonu kapalıyken telefona bildirir. Kaynak:
+    araclar/otomasyonlar/su_deposu_bekci.py'
+  triggers:
+  - trigger: template
+    id: acmadi
+    value_template: '{{ (states(''sensor.su_deposu_doluluk'') | float(-1)) >= 0 and
+      (states(''sensor.su_deposu_doluluk'') | float(-1)) < (states(''number.su_deposu_pompa_acma_seviyesi'')
+      | float(10)) - 0.5 and (states(''switch.su_deposu_otomatik_kontrol'')) == ''on''
+      and (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) == ''off'' }}'
+    for:
+      minutes: 5
+  - trigger: template
+    id: kapatmadi
+    value_template: '{{ (states(''sensor.su_deposu_doluluk'') | float(-1)) >= (states(''number.su_deposu_pompa_kapatma_seviyesi'')
+      | float(90)) + 1 and (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) == ''on''
+      and (states(''switch.su_deposu_otomatik_kontrol'')) == ''on'' }}'
+    for:
+      minutes: 5
+  - trigger: template
+    id: olcum_yok_pompa_acik
+    value_template: '{{ (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) == ''on''
+      and (states(''switch.su_deposu_otomatik_kontrol'')) == ''on'' and ((states(''sensor.su_deposu_doluluk'')
+      | float(-1)) < 0 or (states(''binary_sensor.su_deposu_sensor_arizasi'')) !=
+      ''off'') }}'
+    for:
+      minutes: 5
+  - trigger: template
+    id: role_yok
+    value_template: '{{ (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) in [''unavailable'',
+      ''unknown''] }}'
+    for:
+      minutes: 30
+  - trigger: template
+    id: otomasyon_kapali
+    value_template: '{{ (states(''automation.su_deposu_dolum_pompasi'')) != ''on''
+      }}'
+    for:
+      minutes: 30
+  - trigger: homeassistant
+    event: start
+    id: acilis
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: acmadi
+      sequence:
+      - sequence:
+        - action: notify.send_message
+          target:
+            entity_id: notify.iphone
+          data:
+            title: Su deposu bekçisi
+            message: Su %{{ states('sensor.su_deposu_doluluk') | float(0) | round(0)
+              }} (açma eşiği altında) ama dalgıç 5 dakikadır AÇILMADI.
+          continue_on_error: true
+        - action: notify.mobile_app_telefon
+          data:
+            title: Su deposu bekçisi
+            message: Su %{{ states('sensor.su_deposu_doluluk') | float(0) | round(0)
+              }} (açma eşiği altında) ama dalgıç 5 dakikadır AÇILMADI.
+            data:
+              tag: evim_depo
+          continue_on_error: true
+      - action: logbook.log
+        data:
+          name: Su deposu bekçisi
+          message: Su %{{ states('sensor.su_deposu_doluluk') | float(0) | round(0)
+            }} (açma eşiği altında) ama dalgıç 5 dakikadır AÇILMADI.
+        continue_on_error: true
+    - conditions:
+      - condition: trigger
+        id: kapatmadi
+      sequence:
+      - sequence:
+        - action: notify.send_message
+          target:
+            entity_id: notify.iphone
+          data:
+            title: Su deposu bekçisi
+            message: Su %{{ states('sensor.su_deposu_doluluk') | float(0) | round(0)
+              }} ama dalgıç 5 dakikadır hâlâ AÇIK! Taşma riski, kontrol edin.
+          continue_on_error: true
+        - action: notify.mobile_app_telefon
+          data:
+            title: Su deposu bekçisi
+            message: Su %{{ states('sensor.su_deposu_doluluk') | float(0) | round(0)
+              }} ama dalgıç 5 dakikadır hâlâ AÇIK! Taşma riski, kontrol edin.
+            data:
+              tag: evim_depo
+          continue_on_error: true
+      - action: logbook.log
+        data:
+          name: Su deposu bekçisi
+          message: Su %{{ states('sensor.su_deposu_doluluk') | float(0) | round(0)
+            }} ama dalgıç 5 dakikadır hâlâ AÇIK! Taşma riski, kontrol edin.
+        continue_on_error: true
+    - conditions:
+      - condition: trigger
+        id: olcum_yok_pompa_acik
+      sequence:
+      - sequence:
+        - action: notify.send_message
+          target:
+            entity_id: notify.iphone
+          data:
+            title: Su deposu bekçisi
+            message: Dalgıç AÇIK ama su seviyesi 5 dakikadır ölçülemiyor (sensör/Wi-Fi).
+              Taşma riski, kontrol edin.
+          continue_on_error: true
+        - action: notify.mobile_app_telefon
+          data:
+            title: Su deposu bekçisi
+            message: Dalgıç AÇIK ama su seviyesi 5 dakikadır ölçülemiyor (sensör/Wi-Fi).
+              Taşma riski, kontrol edin.
+            data:
+              tag: evim_depo
+          continue_on_error: true
+      - action: logbook.log
+        data:
+          name: Su deposu bekçisi
+          message: Dalgıç AÇIK ama su seviyesi 5 dakikadır ölçülemiyor (sensör/Wi-Fi).
+            Taşma riski, kontrol edin.
+        continue_on_error: true
+    - conditions:
+      - condition: trigger
+        id: role_yok
+      sequence:
+      - sequence:
+        - action: notify.send_message
+          target:
+            entity_id: notify.iphone
+          data:
+            title: Su deposu bekçisi
+            message: Dalgıç rölesi 30 dakikadır Home Assistant'ta görünmüyor (Tuya/Wi-Fi).
+              Otomasyon pompayı yönetemiyor.
+          continue_on_error: true
+        - action: notify.mobile_app_telefon
+          data:
+            title: Su deposu bekçisi
+            message: Dalgıç rölesi 30 dakikadır Home Assistant'ta görünmüyor (Tuya/Wi-Fi).
+              Otomasyon pompayı yönetemiyor.
+            data:
+              tag: evim_depo
+          continue_on_error: true
+      - action: logbook.log
+        data:
+          name: Su deposu bekçisi
+          message: Dalgıç rölesi 30 dakikadır Home Assistant'ta görünmüyor (Tuya/Wi-Fi).
+            Otomasyon pompayı yönetemiyor.
+        continue_on_error: true
+    - conditions:
+      - condition: trigger
+        id: otomasyon_kapali
+      sequence:
+      - sequence:
+        - action: notify.send_message
+          target:
+            entity_id: notify.iphone
+          data:
+            title: Su deposu bekçisi
+            message: Su deposu dolum otomasyonu 30 dakikadır KAPALI. Pompa otomatik
+              yönetilmiyor.
+          continue_on_error: true
+        - action: notify.mobile_app_telefon
+          data:
+            title: Su deposu bekçisi
+            message: Su deposu dolum otomasyonu 30 dakikadır KAPALI. Pompa otomatik
+              yönetilmiyor.
+            data:
+              tag: evim_depo
+          continue_on_error: true
+      - action: logbook.log
+        data:
+          name: Su deposu bekçisi
+          message: Su deposu dolum otomasyonu 30 dakikadır KAPALI. Pompa otomatik
+            yönetilmiyor.
+        continue_on_error: true
+    - conditions:
+      - condition: trigger
+        id: acilis
+      sequence:
+      - delay:
+          minutes: 10
+      - if:
+        - condition: template
+          value_template: '{{ (states(''sensor.su_deposu_doluluk'') | float(-1)) >=
+            0 and (states(''sensor.su_deposu_doluluk'') | float(-1)) < (states(''number.su_deposu_pompa_acma_seviyesi'')
+            | float(10)) - 0.5 and (states(''switch.su_deposu_otomatik_kontrol''))
+            == ''on'' and (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) == ''off''
+            }}'
+        then:
+        - sequence:
+          - action: notify.send_message
+            target:
+              entity_id: notify.iphone
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Su %{{ states('sensor.su_deposu_doluluk') | float(0)
+                | round(0) }} (açma eşiği altında) ama dalgıç şu an AÇILMADI.
+            continue_on_error: true
+          - action: notify.mobile_app_telefon
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Su %{{ states('sensor.su_deposu_doluluk') | float(0)
+                | round(0) }} (açma eşiği altında) ama dalgıç şu an AÇILMADI.
+              data:
+                tag: evim_depo
+            continue_on_error: true
+        - action: logbook.log
+          data:
+            name: Su deposu bekçisi
+            message: (açılış) Su %{{ states('sensor.su_deposu_doluluk') | float(0)
+              | round(0) }} (açma eşiği altında) ama dalgıç 5 dakikadır AÇILMADI.
+          continue_on_error: true
+      - if:
+        - condition: template
+          value_template: '{{ (states(''sensor.su_deposu_doluluk'') | float(-1)) >=
+            (states(''number.su_deposu_pompa_kapatma_seviyesi'') | float(90)) + 1
+            and (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) == ''on'' and (states(''switch.su_deposu_otomatik_kontrol''))
+            == ''on'' }}'
+        then:
+        - sequence:
+          - action: notify.send_message
+            target:
+              entity_id: notify.iphone
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Su %{{ states('sensor.su_deposu_doluluk') | float(0)
+                | round(0) }} ama dalgıç şu an hâlâ AÇIK! Taşma riski, kontrol edin.
+            continue_on_error: true
+          - action: notify.mobile_app_telefon
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Su %{{ states('sensor.su_deposu_doluluk') | float(0)
+                | round(0) }} ama dalgıç şu an hâlâ AÇIK! Taşma riski, kontrol edin.
+              data:
+                tag: evim_depo
+            continue_on_error: true
+        - action: logbook.log
+          data:
+            name: Su deposu bekçisi
+            message: (açılış) Su %{{ states('sensor.su_deposu_doluluk') | float(0)
+              | round(0) }} ama dalgıç 5 dakikadır hâlâ AÇIK! Taşma riski, kontrol
+              edin.
+          continue_on_error: true
+      - if:
+        - condition: template
+          value_template: '{{ (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) ==
+            ''on'' and (states(''switch.su_deposu_otomatik_kontrol'')) == ''on'' and
+            ((states(''sensor.su_deposu_doluluk'') | float(-1)) < 0 or (states(''binary_sensor.su_deposu_sensor_arizasi''))
+            != ''off'') }}'
+        then:
+        - sequence:
+          - action: notify.send_message
+            target:
+              entity_id: notify.iphone
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Dalgıç AÇIK ama su seviyesi şu an ölçülemiyor
+                (sensör/Wi-Fi). Taşma riski, kontrol edin.
+            continue_on_error: true
+          - action: notify.mobile_app_telefon
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Dalgıç AÇIK ama su seviyesi şu an ölçülemiyor
+                (sensör/Wi-Fi). Taşma riski, kontrol edin.
+              data:
+                tag: evim_depo
+            continue_on_error: true
+        - action: logbook.log
+          data:
+            name: Su deposu bekçisi
+            message: (açılış) Dalgıç AÇIK ama su seviyesi 5 dakikadır ölçülemiyor
+              (sensör/Wi-Fi). Taşma riski, kontrol edin.
+          continue_on_error: true
+      - if:
+        - condition: template
+          value_template: '{{ (states(''switch.1_sol_dalgic_ac_kapa_switch_1'')) in
+            [''unavailable'', ''unknown''] }}'
+        then:
+        - sequence:
+          - action: notify.send_message
+            target:
+              entity_id: notify.iphone
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Dalgıç rölesi şu an Home Assistant'ta görünmüyor
+                (Tuya/Wi-Fi). Otomasyon pompayı yönetemiyor.
+            continue_on_error: true
+          - action: notify.mobile_app_telefon
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Dalgıç rölesi şu an Home Assistant'ta görünmüyor
+                (Tuya/Wi-Fi). Otomasyon pompayı yönetemiyor.
+              data:
+                tag: evim_depo
+            continue_on_error: true
+        - action: logbook.log
+          data:
+            name: Su deposu bekçisi
+            message: (açılış) Dalgıç rölesi 30 dakikadır Home Assistant'ta görünmüyor
+              (Tuya/Wi-Fi). Otomasyon pompayı yönetemiyor.
+          continue_on_error: true
+      - if:
+        - condition: template
+          value_template: '{{ (states(''automation.su_deposu_dolum_pompasi'')) !=
+            ''on'' }}'
+        then:
+        - sequence:
+          - action: notify.send_message
+            target:
+              entity_id: notify.iphone
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Su deposu dolum otomasyonu şu an KAPALI. Pompa
+                otomatik yönetilmiyor.
+            continue_on_error: true
+          - action: notify.mobile_app_telefon
+            data:
+              title: Su deposu bekçisi
+              message: (HA açılışı) Su deposu dolum otomasyonu şu an KAPALI. Pompa
+                otomatik yönetilmiyor.
+              data:
+                tag: evim_depo
+            continue_on_error: true
+        - action: logbook.log
+          data:
+            name: Su deposu bekçisi
+            message: (açılış) Su deposu dolum otomasyonu 30 dakikadır KAPALI. Pompa
+              otomatik yönetilmiyor.
+          continue_on_error: true
+  mode: queued
+  max: 5
+- id: evim_tuya_bulut_dondu_yerel
+  alias: EVIM Tuya bulutta döndü → yerel hemen
+  description: 'Tuya cihazı bulutta yeniden çevrimiçi olunca (anlık), aynı cihazın
+    yerel bağlantısı kopuksa 15 sn sonra yeniden bağlar; 2 dk sonra hâlâ kopuksa IP
+    taraması + bir deneme daha. Yerel canlıysa hiçbir şey yapmaz. Ana bekçi (EVIM
+    Tuya Yerel Bekçisi) aynen çalışır; bu yalnız hızlandırır. Kaynak: tools/automations/bulut_dondu_yerel.py'
+  triggers:
+  - trigger: state
+    entity_id:
+    - light.dis_havuz_led_rgb
+    - light.ic_havuz_rgb_led
+    - sensor.akilli_problu_sicaklik_ve_nem_sensoru_2_nem
+    - sensor.akilli_problu_sicaklik_ve_nem_sensoru_2_pil_durumu
+    - sensor.akilli_problu_sicaklik_ve_nem_sensoru_2_prob_sicakligi
+    - sensor.akilli_problu_sicaklik_ve_nem_sensoru_2_sicaklik
+    - sensor.gunes_enerjisi_su_sicakligi_nem
+    - sensor.gunes_enerjisi_su_sicakligi_pil_durumu
+    - sensor.gunes_enerjisi_su_sicakligi_prob_sicakligi
+    - sensor.gunes_enerjisi_su_sicakligi_sicaklik
+    - switch.agac_damlamasi_anahtar
+    - switch.alt_kat_isi_p_y5_anahtar
+    - switch.arka_bahce_fiskiye_anahtar_1
+    - switch.arka_bahce_isik_anahtar_1
+    - switch.bahce_vanasi_anahtar
+    - switch.cati_cevre_bodrum_alt_klima_y3_anahtar
+    - switch.dis_havuz_priz_anahtar_1
+    - switch.guc_kaynagi_cikis_anahtar
+    - switch.havalandirma_anahtar_1
+    - switch.havuz_pompasi_anahtar_1
+    - switch.on_bahce_fiskiye_anahtar_1
+    - switch.silk_pompa_cevre_isik_anahtar_1
+    - switch.silk_pompa_cevre_isik_anahtar_2
+    - switch.ust_klima_ust_kat_y5_anahtar
+    - switch.ust_teras_isik_anahtar_1
+    - switch.wi_fi_ikili_anahtar_2_anahtar_1
+    - switch.wi_fi_ikili_anahtar_2_anahtar_2
+    from: unavailable
+  conditions:
+  - condition: template
+    value_template: '{{ trigger.to_state is not none and trigger.to_state.state not
+      in [''unavailable'',''unknown''] and (states.sensor.uptime is none or (now()
+      - (states(''sensor.uptime'') | as_datetime(now()))).total_seconds() > 600) }}'
+  actions:
+  - variables:
+      giris: '{%- set d0 = device_id(trigger.entity_id) -%}
+
+        {%- set ids = (device_attr(d0,''identifiers'') | list) if d0 else [] -%}
+
+        {%- set tid = (ids | selectattr(0,''eq'',''tuya'') | map(attribute=1) | list
+        + [''''])[0] -%}
+
+        {%- set ns = namespace(e='''') -%}
+
+        {%- if tid -%}{%- for s in integration_entities(''tuya_local'') -%}{%- set
+        d = device_id(s) -%}
+
+        {%- if not ns.e and d and tid in (device_attr(d,''identifiers'') | list |
+        selectattr(0,''eq'',''tuya_local'') | map(attribute=1) | list) -%}
+
+        {%- set ns.e = config_entry_id(s) -%}{%- endif -%}{%- endfor -%}{%- endif
+        -%}{{ ns.e }}'
+  - condition: template
+    value_template: '{%- set ns = namespace(up=false) -%}{%- for s in states if not
+      ns.up and s.state not in [''unavailable'',''unknown''] and config_entry_id(s.entity_id)
+      == giris -%}{%- set ns.up = true -%}{%- endfor -%}{{ giris != '''' and not ns.up
+      }}'
+  - delay:
+      seconds: 15
+  - action: script.evim_tuya_reload
+    data:
+      entry_id: '{{ giris }}'
+      gecikme: 0
+    continue_on_error: true
+  - delay:
+      minutes: 2
+  - condition: template
+    value_template: '{%- set ns = namespace(up=false) -%}{%- for s in states if not
+      ns.up and s.state not in [''unavailable'',''unknown''] and config_entry_id(s.entity_id)
+      == giris -%}{%- set ns.up = true -%}{%- endfor -%}{{ giris != '''' and not ns.up
+      }}'
+  - action: script.turn_on
+    target:
+      entity_id: script.evim_tuya_ip_tara
+    continue_on_error: true
+  - delay:
+      seconds: 45
+  - action: script.evim_tuya_reload
+    data:
+      entry_id: '{{ giris }}'
+      gecikme: 0
+    continue_on_error: true
+  mode: parallel
+  max: 30
+  trace:
+    stored_traces: 20
+- id: evim_su_deposu_tuya_esitle
+  alias: Su deposu Tuya eşitle
+  description: 'Açma/kapatma seviyesi veya Otomatik Kontrol değişince Tuya''daki ''Su
+    Deposu Dalgıç Aç/Kapat'' otomasyonlarını aynı değerlere getirir. Kaynak: araclar/otomasyonlar/su_deposu_tuya.py'
+  triggers:
+  - trigger: state
+    entity_id:
+    - number.su_deposu_pompa_acma_seviyesi
+    - number.su_deposu_pompa_kapatma_seviyesi
+    - switch.su_deposu_otomatik_kontrol
+    - number.su_deposu_pompa_azami_suresi
+    not_to:
+    - unavailable
+    - unknown
+    not_from:
+    - unavailable
+    - unknown
+  - trigger: homeassistant
+    event: start
+  - trigger: time_pattern
+    hours: /6
+  conditions:
+  - condition: template
+    value_template: '{{ states(''number.su_deposu_pompa_acma_seviyesi'') | is_number
+      and states(''number.su_deposu_pompa_kapatma_seviyesi'') | is_number and states(''switch.su_deposu_otomatik_kontrol'')
+      in [''on'',''off''] }}'
+  actions:
+  - delay:
+      seconds: 3
+  - action: shell_command.tuya_depo_esitle
+    data:
+      acma: '{{ states(''number.su_deposu_pompa_acma_seviyesi'') }}'
+      kapatma: '{{ states(''number.su_deposu_pompa_kapatma_seviyesi'') }}'
+      otomatik: '{{ states(''switch.su_deposu_otomatik_kontrol'') }}'
+    response_variable: sonuc
+    continue_on_error: true
+  - variables:
+      tamam: '{{ sonuc is defined and sonuc.returncode == 0 and ''"tamam": true''
+        in sonuc.stdout }}'
+  - action: logbook.log
+    data:
+      name: Su deposu Tuya eşitle
+      message: '{{ ''Tuya güncellendi: '' if tamam else ''Tuya GÜNCELLENEMEDİ: ''
+        }}{{ (sonuc.stdout if sonuc is defined else ''yanit yok'')[:240] }}'
+  - if:
+    - condition: template
+      value_template: '{{ not tamam }}'
+    then:
+    - action: notify.send_message
+      target:
+        entity_id: notify.iphone
+      continue_on_error: true
+      data:
+        title: Su deposu
+        message: Tuya'daki dalgıç otomasyonları yeni ayarlara güncellenemedi (internet
+          yok olabilir). 6 saatte bir yeniden denenecek.
+  mode: restart
+- id: evim_daikin_gunes_silk_pompa
+  alias: Daikin güneş silk pompası
+  description: 'Ev sahibinin isteği 2026-12-06. Alttan ısıtmada (çevirici vana A.ISITMA
+    + mod ISITMA) likit hattı <35 → pompa KAPAT, >40 → AÇ, arada durum korunur. Boylerde
+    (vana BOYLER / mod BOYLER / hızlı boyler) pompa KAPALI. Veri belirsiz/eski ise
+    pompaya DOKUNMAZ, 15 dk sürerse telefona bildirir. Pompa değişkeni: araclar/otomasyonlar/daikin_silk_pompa.py
+    (POMPA).'
+  triggers:
+  - id: boyler
+    trigger: template
+    value_template: "{%- set karar -%}{%- set ok = test_ok if test_ok is defined else
+      is_state('binary_sensor.tesisat_sensoru_isi_pompasi_isi_pompasi_baglantisi',
+      'on') -%}\n{%- set vana_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_cevirici_vana_boylerde')
+      -%}\n{%- set hizli_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_hizli_boyler_isitma')
+      -%}\n{%- set mod_s = states('sensor.tesisat_sensoru_isi_pompasi_calisma_modu')
+      -%}\n{%- set it = test_items if test_items is defined else [\n    {'no': '05',
+      'value': states('sensor.tesisat_sensoru_isi_pompasi_likit_hatti_sicakligi')},\n
+      \   {'no': '14', 'value': ('BOYLER' if vana_s == 'on' else 'A.ISITMA') if vana_s
+      in ['on','off'] else ''},\n    {'no': '21', 'value': mod_s if mod_s not in ['unavailable','unknown']
+      else ''},\n    {'no': '20', 'value': ('ON' if hizli_s == 'on' else 'OFF') if
+      hizli_s in ['on','off'] else ''}] -%}\n{%- macro g(n) -%}{{ ((it | selectattr('no','eq',n)
+      | map(attribute='value') | list) + [''])[0] | string | trim }}{%- endmacro -%}\n{%-
+      set likit = g('05') | float(none) -%}\n{%- set vana = g('14') | upper -%}\n{%-
+      set mod = g('21') | upper -%}\n{%- set hizli = g('20') | upper -%}\n{%- if not
+      ok or likit is none or likit < -20 or likit > 120 or vana not in ['A.ISITMA','BOYLER']
+      or mod in ['','-'] or hizli not in ['ON','OFF'] -%}belirsiz\n{%- elif vana ==
+      'BOYLER' or 'BOYLER' in mod or hizli == 'ON' -%}boyler\n{%- elif vana == 'A.ISITMA'
+      and mod == 'ISITMA' -%}{{ 'kapat' if likit < esik_kapat else ('ac' if likit
+      > esik_ac else 'tut') }}\n{%- else -%}diger\n{%- endif -%}{%- endset -%}{{ karar
+      | trim == 'boyler' }}"
+    for:
+      seconds: 30
+  - id: kapat
+    trigger: template
+    value_template: "{%- set karar -%}{%- set ok = test_ok if test_ok is defined else
+      is_state('binary_sensor.tesisat_sensoru_isi_pompasi_isi_pompasi_baglantisi',
+      'on') -%}\n{%- set vana_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_cevirici_vana_boylerde')
+      -%}\n{%- set hizli_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_hizli_boyler_isitma')
+      -%}\n{%- set mod_s = states('sensor.tesisat_sensoru_isi_pompasi_calisma_modu')
+      -%}\n{%- set it = test_items if test_items is defined else [\n    {'no': '05',
+      'value': states('sensor.tesisat_sensoru_isi_pompasi_likit_hatti_sicakligi')},\n
+      \   {'no': '14', 'value': ('BOYLER' if vana_s == 'on' else 'A.ISITMA') if vana_s
+      in ['on','off'] else ''},\n    {'no': '21', 'value': mod_s if mod_s not in ['unavailable','unknown']
+      else ''},\n    {'no': '20', 'value': ('ON' if hizli_s == 'on' else 'OFF') if
+      hizli_s in ['on','off'] else ''}] -%}\n{%- macro g(n) -%}{{ ((it | selectattr('no','eq',n)
+      | map(attribute='value') | list) + [''])[0] | string | trim }}{%- endmacro -%}\n{%-
+      set likit = g('05') | float(none) -%}\n{%- set vana = g('14') | upper -%}\n{%-
+      set mod = g('21') | upper -%}\n{%- set hizli = g('20') | upper -%}\n{%- if not
+      ok or likit is none or likit < -20 or likit > 120 or vana not in ['A.ISITMA','BOYLER']
+      or mod in ['','-'] or hizli not in ['ON','OFF'] -%}belirsiz\n{%- elif vana ==
+      'BOYLER' or 'BOYLER' in mod or hizli == 'ON' -%}boyler\n{%- elif vana == 'A.ISITMA'
+      and mod == 'ISITMA' -%}{{ 'kapat' if likit < esik_kapat else ('ac' if likit
+      > esik_ac else 'tut') }}\n{%- else -%}diger\n{%- endif -%}{%- endset -%}{{ karar
+      | trim == 'kapat' }}"
+    for:
+      seconds: 60
+  - id: ac
+    trigger: template
+    value_template: "{%- set karar -%}{%- set ok = test_ok if test_ok is defined else
+      is_state('binary_sensor.tesisat_sensoru_isi_pompasi_isi_pompasi_baglantisi',
+      'on') -%}\n{%- set vana_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_cevirici_vana_boylerde')
+      -%}\n{%- set hizli_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_hizli_boyler_isitma')
+      -%}\n{%- set mod_s = states('sensor.tesisat_sensoru_isi_pompasi_calisma_modu')
+      -%}\n{%- set it = test_items if test_items is defined else [\n    {'no': '05',
+      'value': states('sensor.tesisat_sensoru_isi_pompasi_likit_hatti_sicakligi')},\n
+      \   {'no': '14', 'value': ('BOYLER' if vana_s == 'on' else 'A.ISITMA') if vana_s
+      in ['on','off'] else ''},\n    {'no': '21', 'value': mod_s if mod_s not in ['unavailable','unknown']
+      else ''},\n    {'no': '20', 'value': ('ON' if hizli_s == 'on' else 'OFF') if
+      hizli_s in ['on','off'] else ''}] -%}\n{%- macro g(n) -%}{{ ((it | selectattr('no','eq',n)
+      | map(attribute='value') | list) + [''])[0] | string | trim }}{%- endmacro -%}\n{%-
+      set likit = g('05') | float(none) -%}\n{%- set vana = g('14') | upper -%}\n{%-
+      set mod = g('21') | upper -%}\n{%- set hizli = g('20') | upper -%}\n{%- if not
+      ok or likit is none or likit < -20 or likit > 120 or vana not in ['A.ISITMA','BOYLER']
+      or mod in ['','-'] or hizli not in ['ON','OFF'] -%}belirsiz\n{%- elif vana ==
+      'BOYLER' or 'BOYLER' in mod or hizli == 'ON' -%}boyler\n{%- elif vana == 'A.ISITMA'
+      and mod == 'ISITMA' -%}{{ 'kapat' if likit < esik_kapat else ('ac' if likit
+      > esik_ac else 'tut') }}\n{%- else -%}diger\n{%- endif -%}{%- endset -%}{{ karar
+      | trim == 'ac' }}"
+    for:
+      seconds: 60
+  - id: belirsiz
+    trigger: template
+    value_template: "{%- set karar -%}{%- set ok = test_ok if test_ok is defined else
+      is_state('binary_sensor.tesisat_sensoru_isi_pompasi_isi_pompasi_baglantisi',
+      'on') -%}\n{%- set vana_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_cevirici_vana_boylerde')
+      -%}\n{%- set hizli_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_hizli_boyler_isitma')
+      -%}\n{%- set mod_s = states('sensor.tesisat_sensoru_isi_pompasi_calisma_modu')
+      -%}\n{%- set it = test_items if test_items is defined else [\n    {'no': '05',
+      'value': states('sensor.tesisat_sensoru_isi_pompasi_likit_hatti_sicakligi')},\n
+      \   {'no': '14', 'value': ('BOYLER' if vana_s == 'on' else 'A.ISITMA') if vana_s
+      in ['on','off'] else ''},\n    {'no': '21', 'value': mod_s if mod_s not in ['unavailable','unknown']
+      else ''},\n    {'no': '20', 'value': ('ON' if hizli_s == 'on' else 'OFF') if
+      hizli_s in ['on','off'] else ''}] -%}\n{%- macro g(n) -%}{{ ((it | selectattr('no','eq',n)
+      | map(attribute='value') | list) + [''])[0] | string | trim }}{%- endmacro -%}\n{%-
+      set likit = g('05') | float(none) -%}\n{%- set vana = g('14') | upper -%}\n{%-
+      set mod = g('21') | upper -%}\n{%- set hizli = g('20') | upper -%}\n{%- if not
+      ok or likit is none or likit < -20 or likit > 120 or vana not in ['A.ISITMA','BOYLER']
+      or mod in ['','-'] or hizli not in ['ON','OFF'] -%}belirsiz\n{%- elif vana ==
+      'BOYLER' or 'BOYLER' in mod or hizli == 'ON' -%}boyler\n{%- elif vana == 'A.ISITMA'
+      and mod == 'ISITMA' -%}{{ 'kapat' if likit < esik_kapat else ('ac' if likit
+      > esik_ac else 'tut') }}\n{%- else -%}diger\n{%- endif -%}{%- endset -%}{{ karar
+      | trim == 'belirsiz' }}"
+    for:
+      seconds: 900
+  - id: kontrol
+    trigger: time_pattern
+    minutes: /5
+  - id: kontrol
+    trigger: homeassistant
+    event: start
+  actions:
+  - variables:
+      esik_kapat: 35.0
+      esik_ac: 40.0
+      pompa: switch.silk_pompa_cevre_isik_switch_1
+      pompa_yedek: switch.silk_pompa_cevre_isik_anahtar_1
+      hedef: '{{ pompa if not is_state(pompa, [''unavailable'',''unknown'']) else
+        pompa_yedek }}'
+      karar: "{%- set ok = test_ok if test_ok is defined else is_state('binary_sensor.tesisat_sensoru_isi_pompasi_isi_pompasi_baglantisi',
+        'on') -%}\n{%- set vana_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_cevirici_vana_boylerde')
+        -%}\n{%- set hizli_s = states('binary_sensor.tesisat_sensoru_isi_pompasi_hizli_boyler_isitma')
+        -%}\n{%- set mod_s = states('sensor.tesisat_sensoru_isi_pompasi_calisma_modu')
+        -%}\n{%- set it = test_items if test_items is defined else [\n    {'no': '05',
+        'value': states('sensor.tesisat_sensoru_isi_pompasi_likit_hatti_sicakligi')},\n
+        \   {'no': '14', 'value': ('BOYLER' if vana_s == 'on' else 'A.ISITMA') if
+        vana_s in ['on','off'] else ''},\n    {'no': '21', 'value': mod_s if mod_s
+        not in ['unavailable','unknown'] else ''},\n    {'no': '20', 'value': ('ON'
+        if hizli_s == 'on' else 'OFF') if hizli_s in ['on','off'] else ''}] -%}\n{%-
+        macro g(n) -%}{{ ((it | selectattr('no','eq',n) | map(attribute='value') |
+        list) + [''])[0] | string | trim }}{%- endmacro -%}\n{%- set likit = g('05')
+        | float(none) -%}\n{%- set vana = g('14') | upper -%}\n{%- set mod = g('21')
+        | upper -%}\n{%- set hizli = g('20') | upper -%}\n{%- if not ok or likit is
+        none or likit < -20 or likit > 120 or vana not in ['A.ISITMA','BOYLER'] or
+        mod in ['','-'] or hizli not in ['ON','OFF'] -%}belirsiz\n{%- elif vana ==
+        'BOYLER' or 'BOYLER' in mod or hizli == 'ON' -%}boyler\n{%- elif vana == 'A.ISITMA'
+        and mod == 'ISITMA' -%}{{ 'kapat' if likit < esik_kapat else ('ac' if likit
+        > esik_ac else 'tut') }}\n{%- else -%}diger\n{%- endif -%}"
+      acik: '{{ is_state(hedef, ''on'') }}'
+      kapali: '{{ is_state(hedef, ''off'') }}'
+      yeni_degisti: '{{ states[hedef] is not none and (now() - states[hedef].last_changed).total_seconds()
+        < 120 }}'
+  - choose:
+    - conditions: '{{ karar == ''belirsiz'' and trigger.id == ''belirsiz'' }}'
+      sequence:
+      - action: notify.send_message
+        target:
+          entity_id: notify.iphone
+        data:
+          title: Daikin / silk pompası
+          message: Daikin verisi 15 dakikadır okunamıyor ya da eski; güneş silk pompasına
+            DOKUNULMUYOR. ESP32 S3 (ısı pompası okuyucu) / Wi-Fi kontrol edilmeli.
+        continue_on_error: true
+      - action: notify.mobile_app_telefon
+        data:
+          title: Daikin / silk pompası
+          message: Daikin verisi 15 dakikadır okunamıyor ya da eski; güneş silk pompasına
+            DOKUNULMUYOR. ESP32 S3 (ısı pompası okuyucu) / Wi-Fi kontrol edilmeli.
+          data:
+            tag: evim_daikin_silk
+        continue_on_error: true
+    - conditions: '{{ karar == ''boyler'' and acik }}'
+      sequence:
+      - action: switch.turn_off
+        target:
+          entity_id: '{{ hedef }}'
+      - action: logbook.log
+        data:
+          name: Silk pompası
+          message: Boyler çalışıyor → güneş silk pompası kapatıldı
+          entity_id: '{{ hedef }}'
+    - conditions: '{{ karar == ''kapat'' and acik }}'
+      sequence:
+      - action: switch.turn_off
+        target:
+          entity_id: '{{ hedef }}'
+      - action: logbook.log
+        data:
+          name: Silk pompası
+          message: Alttan ısıtma, likit hattı < 35 °C → güneş silk pompası kapatıldı
+          entity_id: '{{ hedef }}'
+    - conditions: '{{ karar == ''ac'' and kapali and not yeni_degisti }}'
+      sequence:
+      - action: switch.turn_on
+        target:
+          entity_id: '{{ hedef }}'
+      - action: logbook.log
+        data:
+          name: Silk pompası
+          message: Alttan ısıtma, likit hattı > 40 °C → güneş silk pompası açıldı
+          entity_id: '{{ hedef }}'
+  mode: single
+  max_exceeded: silent
+  trigger_variables:
+    esik_kapat: 35.0
+    esik_ac: 40.0
+  initial_state: false

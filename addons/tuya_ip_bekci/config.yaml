@@ -1,0 +1,20 @@
+name: Tuya IP Bekcisi
+version: "0.1.1"
+slug: tuya_ip_bekci
+description: Tuya Local cihazlarinin IP'si degisince (DHCP) yeni adresi LAN taramasiyla bulur ve HA kaydini otomatik gunceller
+arch:
+  - aarch64
+init: false
+startup: services
+boot: manual
+host_network: true
+homeassistant_api: true
+map:
+  - share:rw
+  - config:ro
+options:
+  interval: 120
+  scan_seconds: 20
+schema:
+  interval: int(30,3600)
+  scan_seconds: int(5,60)

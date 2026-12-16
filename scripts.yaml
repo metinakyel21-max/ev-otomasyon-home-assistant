@@ -1,0 +1,45 @@
+evim_tuya_reload:
+  alias: EVIM Tuya giriş yeniden yükle
+  description: 'Bekçinin kullandığı iş: önce `gecikme` sn bekler (toplu kopmada girişler
+    sırayla, 3 sn arayla yüklensin, el sıkışma fırtınası olmasın), sonra bir tuya_local
+    girişini yeniden yükler. parallel → asılı bir reload bekçiyi kilitlemez.'
+  mode: parallel
+  max: 60
+  trace:
+    stored_traces: 20
+  fields:
+    entry_id:
+      description: config entry id
+      example: 01M...
+    gecikme:
+      description: yüklemeden önce bekleme (sn)
+      example: 0
+  sequence:
+  - delay:
+      seconds: '{{ gecikme | int(0) }}'
+  - condition: template
+    value_template: '{% set ns = namespace(up=false) %}{% for s in states if not ns.up
+      and s.state not in [''unavailable'',''unknown''] and config_entry_id(s.entity_id)
+      == entry_id %}{% set ns.up = true %}{% endfor %}{% set es = config_entry_attr(entry_id,''state'')
+      | string | lower %}{{ not ns.up and ''progress'' not in es and ''failed_unload''
+      not in es and ''migration_error'' not in es }}'
+  - action: homeassistant.reload_config_entry
+    data:
+      entry_id: '{{ entry_id }}'
+    continue_on_error: true
+  - action: logbook.log
+    data:
+      name: Tuya Bekçisi
+      message: 'yeniden yüklendi: {{ config_entry_attr(entry_id,''title'') }}'
+    continue_on_error: true
+evim_tuya_ip_tara:
+  alias: EVIM Tuya IP taraması
+  description: IP Bekçisi'ni bir kez çalıştırır (sabit IP'li cihazların adresini düzeltir).
+    single → aynı anda tek tarama.
+  mode: single
+  max_exceeded: silent
+  sequence:
+  - action: homeassistant.update_entity
+    target:
+      entity_id: sensor.tuya_ip_bekcisi
+    continue_on_error: true

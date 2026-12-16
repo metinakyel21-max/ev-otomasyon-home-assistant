@@ -1,0 +1,23 @@
+# gizli ve kişisel dosyalar
+secrets.yaml
+secrets.*.yaml
+!secrets.example.yaml
+*.token
+.token
+.ha_token
+tuya_iot.json
+.storage/
+*.db
+*.db-*
+backups/
+*.bak*
+*.log
+__pycache__/
+.esphome/
+.venv/
+*.bin
+*.tar
+*.png
+*.exe
+*.ppm
+*.yuv

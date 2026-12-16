@@ -1,0 +1,10 @@
+{
+  "domain": "evim_klima",
+  "name": "Evim Klima (Tuya IR bulut)",
+  "codeowners": [],
+  "dependencies": [],
+  "documentation": "https://github.com/home-assistant/core",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}

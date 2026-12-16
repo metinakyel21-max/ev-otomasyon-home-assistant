@@ -1,0 +1,26 @@
+name: Orbus Inverter Bridge
+version: "0.2.1"
+slug: orbus_inverter
+description: Reads the Orbus inverter over its USB-HID port and publishes the values to Home Assistant
+url: https://github.com/metinakyel21-max/ev-otomasyon-home-assistant
+arch:
+  - aarch64
+init: false
+startup: services
+boot: manual
+usb: true
+udev: true
+devices:
+  - /dev/hidraw0
+  - /dev/usb/hiddev0
+homeassistant_api: true
+hassio_api: true
+map:
+  - share:rw
+  - config:rw
+options:
+  device: /dev/hidraw0
+  scan_interval: 20
+schema:
+  device: str
+  scan_interval: int

@@ -1,0 +1,124 @@
+
+# 2026-09-19: default_config yerine acik liste (Pi 3B 1 GB). Cikarilanlar: assist_pipeline,
+# conversation (sesli asistan kullanilmiyor -> wake_word/llm/ai_task/assist_satellite de yuklenmez),
+# bluetooth (cihaz yok), usb (USB cihaz kesfi gereksiz; invertor eklenti uzerinden), usage_prediction.
+# 2026-12-07: bellek rahatlatma icin cloud, energy, homeassistant_alerts, my cikarildi (yedek yedek_klima/configuration.yaml.bak-20261207-bellek).
+# Liste = HA 2026.9.3 default_config bagimliliklari eksi yukaridakiler. Geri almak icin: `default_config:`
+dhcp:
+file:
+history:
+logbook:
+media_source:
+mobile_app:
+ssdp:
+stream:
+sun:
+webhook:
+zeroconf:
+
+# Load frontend themes from the themes folder
+frontend:
+  themes: !include_dir_merge_named themes
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml
+
+climate:
+  # GREE klimalar (5): Tuya "GREE KLİMA" kumandasi (IR kutusunun alt cihazi), bulut uzerinden
+  # /config/custom_components/evim_klima ile suruluyor.
+  - platform: evim_klima
+    name: Yatak Odası Klima
+    unique_id: evim_klima_yatak_odasi
+    object_id: yatak_odasi_klima
+    device_id: ornek_tuya_cihaz_id_01
+    temperature_sensor: sensor.yatak_odasi_sicaklik
+    humidity_sensor: sensor.yatak_odasi_nem
+    remote_entity: remote.yatak_odasi
+
+  - platform: evim_klima
+    name: Oturma Odası Klima
+    unique_id: evim_klima_oturma_odasi
+    object_id: oturma_odasi_klima
+    device_id: ornek_tuya_cihaz_id_02
+    temperature_sensor: sensor.oturma_odasi_sicaklik
+    humidity_sensor: sensor.oturma_odasi_nem
+    remote_entity: remote.oturma_odasi
+
+  - platform: evim_klima
+    name: Üst Arka Oda Klima
+    unique_id: evim_klima_ust_arka_oda
+    object_id: ust_arka_oda_klima
+    device_id: ornek_tuya_cihaz_id_05
+    temperature_sensor: sensor.ust_arka_oda_sicaklik
+    humidity_sensor: sensor.ust_arka_oda_nem
+    remote_entity: remote.ust_arka_oda
+
+  - platform: evim_klima
+    name: Misafir Odası Klima
+    unique_id: evim_klima_bodrum
+    object_id: bodrum_klima
+    device_id: ornek_tuya_cihaz_id_04
+    temperature_sensor: sensor.bodrum_sicaklik
+    humidity_sensor: sensor.bodrum_nem
+    remote_entity: remote.bodrum
+
+  - platform: evim_klima
+    name: Ek Oda Klima
+    unique_id: evim_klima_ek_oda
+    object_id: ek_oda_klima
+    device_id: ornek_tuya_cihaz_id_03
+    temperature_sensor: sensor.ek_oda_sicaklik
+    humidity_sensor: sensor.ek_oda_nem
+    remote_entity: remote.ek_oda
+
+
+# ---------------------------------------------------------------------
+# Tuya IP Bekcisi (2026-09-18): tuya_local cihazlarinin DHCP ile degisen
+# IP'sini LAN yayinindan bulup HA kaydini kendisi gunceller (10 dk'da bir).
+# Betik: /config/tuya_ip_bekci/worker.py  (kaynak: C:\HomeAssistant\addons\tuya_ip_bekci)
+command_line:
+  - sensor:
+      name: Tuya IP Bekçisi
+      unique_id: tuya_ip_bekci
+      command: "python3 /config/tuya_ip_bekci/worker.py --once"
+      scan_interval: 600
+      command_timeout: 180
+      value_template: "{{ value_json.state }}"
+      json_attributes:
+        - time
+        - entries
+        - lan_devices
+        - moved
+        - fixed
+        - failed
+        - not_broadcasting
+        - fixed_total
+        - auth
+        - errors
+        - probed
+        - bulut_cevrimdisi
+        - ipler
+
+# 2026-09-19 hafifletme (Pi 3B 1 GB): kayit ve log yuku.
+logger:
+  default: warning
+
+recorder:
+  purge_keep_days: 3   # 2026-12-16 Pi hafifletme (7 -> 3)
+  commit_interval: 30
+  exclude:
+    entities:
+      - sensor.tuya_ip_bekcisi          # her 2-10 dk buyuk JSON attribute; gecmis gerekmez
+      - sensor.tesisat_sensoru_pin_haritasi   # 2026-12-16 temizlik: metin sensor, 66 bin kayit, gecmis gerekmez
+      - sensor.tesisat_sensoru_ozet           # 2026-12-16 temizlik: metin sensor, 58 bin kayit
+      - automation.su_deposu_dolum_pompasi    # 2026-12-16 temizlik: durum gecmisi gurultu (22 bin kayit)
+      - automation.evim_tuya_yerel_bekcisi   # 2026-12-16 temizlik: 21 bin kayit
+      - script.evim_tuya_reload              # 2026-12-16 temizlik: 4 bin kayit
+    entity_globs:
+      - sensor.system_monitor_*        # anlik izleme yeter; 5 sn'de bir kayit gereksiz
+
+shell_command:
+  # 2026-12-03: su deposu Tuya bulut otomasyonlarini HA esikleriyle ayni tutar (kaynak araclar/otomasyonlar/tuya_depo_esitle.py)
+  tuya_depo_esitle: "python3 /config/evim_depo/tuya_depo_esitle.py {{ acma }} {{ kapatma }} {{ otomatik }}"
+
