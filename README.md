@@ -56,5 +56,98 @@ Otomasyon kaynak kodu `araclar/otomasyonlar/otomasyonlar.py` içindedir; YAML bu
 - Üçüncü taraf `tuya_local` eklentisi bu depoda yoktur; HACS ile ayrıca kurulur.
 - Pi 3B için hafifletme ayarları (`recorder` 3 gün, `commit_interval: 30`, gürültülü varlıkların dışlanması) `configuration.yaml` içindedir.
 
+## Örnek kullanım: güvenlik özellikleri (genel örnekler)
+
+> Bu bölüm **yalnızca genel örneklerdir**. Depodaki koda, panoya ve otomasyonlara dahil değildir; varlık adları, adresler ve
+> değerler uydurmadır. Kendi sisteminize uyarlarken yetkisiz erişim riskini düşünün: bu tür varlıkları internete açmayın,
+> yalnızca güvenilir kullanıcılara yetki verin ve kimlik bilgilerini `secrets.yaml` içinde saklayın.
+
+### Kilit (`lock.ornek_kapi`)
+Bir bulut veya yerel API'yi çağıran komutla çalışan şablon kilit:
+```yaml
+shell_command:
+  ornek_kilit_ac: "python3 /config/ornek/kilit_ac.py"   # betik kendi kilit API'nizi çağırır
+
+template:
+  - lock:
+      - name: "Örnek Kapı"
+        unique_id: ornek_kapi_kilit
+        state: "{{ is_state('binary_sensor.ornek_kapi_kontak', 'off') }}"
+        lock:
+          - action: shell_command.ornek_kilit_kapat
+        unlock:
+          - action: shell_command.ornek_kilit_ac
+```
+
+### Kapı / pencere sensörü (`binary_sensor.ornek_kapi_kontak`)
+```yaml
+automation:
+  - alias: "Örnek: kapı açık kalırsa bildir"
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.ornek_kapi_kontak
+        to: "on"
+        for: { minutes: 10 }
+    actions:
+      - action: notify.ornek_telefon
+        data: { title: "Kapı açık", message: "Örnek kapı uzun süredir açık." }
+```
+
+### Kayar / bahçe kapısı (`cover.ornek_bahce_kapisi`)
+```yaml
+script:
+  ornek_bahce_kapisi_degistir:
+    alias: "Örnek bahçe kapısını aç/kapat"
+    sequence:
+      - action: cover.toggle
+        target: { entity_id: cover.ornek_bahce_kapisi }
+```
+
+### Kamera (`camera.ornek_kamera`)
+```yaml
+# configuration.yaml: RTSP kamera (adres ve kimlik bilgileri örnektir; gerçek değerleri secrets.yaml'a yazın)
+camera:
+  - platform: generic
+    name: "Örnek Kamera"
+    stream_source: !secret ornek_kamera_rtsp   # ör. rtsp://KULLANICI:PAROLA@192.0.2.50:554/akis
+    still_image_url: !secret ornek_kamera_foto
+```
+
+### Alarm (`alarm_control_panel.ornek_alarm`)
+```yaml
+alarm_control_panel:
+  - platform: manual
+    name: "Örnek Alarm"
+    code: !secret ornek_alarm_kodu
+    arming_time: 30
+    delay_time: 20
+    trigger_time: 120
+
+automation:
+  - alias: "Örnek: alarm tetiklenince bildir"
+    triggers:
+      - trigger: state
+        entity_id: alarm_control_panel.ornek_alarm
+        to: "triggered"
+    actions:
+      - action: notify.ornek_telefon
+        data: { title: "Alarm", message: "Örnek alarm tetiklendi." }
+```
+
+### Evde var/yok bilgisi (`person.ornek_kisi`)
+```yaml
+automation:
+  - alias: "Örnek: herkes evden çıkınca ışıkları kapat"
+    triggers:
+      - trigger: state
+        entity_id: zone.home
+        to: "0"
+    actions:
+      - action: light.turn_off
+        target: { entity_id: all }
+```
+
+Kişi takibi telefon uygulamasının konum bilgisine dayanır. Bu bilginin kimlerle ve hangi hizmetlerle paylaşıldığını kendiniz denetleyin.
+
 ## Lisans
 MIT, bkz. `LICENSE`.
